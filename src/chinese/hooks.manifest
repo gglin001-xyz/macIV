@@ -1,0 +1,7 @@
+replace 00884110 ChineseMeasure
+replace 00874040 ChineseAdvance
+replace 008843E0 ChineseDraw
+replace 008859E0 ChineseWord
+replace 0088A690 ChineseWordWidth
+hook 00887640 00887642
+hook 00887CB4 00887CB6

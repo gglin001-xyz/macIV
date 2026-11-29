@@ -24,6 +24,9 @@ STEAM_CE_SHA256="08759a5516f9837920ea504436236bbab89d0826a8e4d04ff106345177b5345
 LEGACY_1070_SHA256="ab21c0d90d2ca1c697785aca9dcf44635e1f8d48aa0df1d737e9190bddf0cb4c"
 
 DL="$HOME/Downloads"
+if [ -n "${MACIV_LOCAL_ROOT:-}" ]; then
+	DL="$MACIV_LOCAL_ROOT/build/staging"
+fi
 APP_NAME="Grand Theft Auto IV"
 VOLNAME="$APP_NAME"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
@@ -317,7 +320,7 @@ if ! xcode-select -p >/dev/null 2>&1; then
 fi
 ok "Apple Command Line Tools ready"
 
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/maciv.XXXXXXXX")"
 APP="$TMP/$APP_NAME.app"
 GDATA="$APP/Contents/Resources/GameData"
 
@@ -361,7 +364,8 @@ fi
 # ---------------------------------------------------------------------------
 step "Preparing macIV bundle & runtime kit"
 
-BUILDER_DIR="/tmp/maciv_builder"
+BUILDER_DIR="${MACIV_LOCAL_ROOT:+$MACIV_LOCAL_ROOT/build}"
+BUILDER_DIR="${BUILDER_DIR:-/tmp/maciv_builder}"
 mkdir -p "$BUILDER_DIR"
 BUILDER_ZIP="$BUILDER_DIR/Liberty.Pro.Max.Builder.zip"
 
@@ -389,6 +393,7 @@ if [ "$ACTUAL_ZIP_SHA" != "$BUILDER_SHA256" ]; then
 	rm -f "$BUILDER_ZIP"
 	rm -rf "$BUILDER_DIR/extracted"
 	curl -fsSL -o "$BUILDER_ZIP" "$BUILDER_URL"
+	[ "$(shasum -a 256 "$BUILDER_ZIP" | awk '{print $1}')" = "$BUILDER_SHA256" ] || die "Builder checksum mismatch"
 fi
 
 BUILDER_APP="$BUILDER_DIR/extracted/Liberty Pro Max Builder.app"
@@ -553,6 +558,20 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
+# Compile the optional Chinese font reader when building from this checkout.
+# The stock text path stays active until a mod supplies the font_chs texture.
+CHINESE_SRC="$SCRIPT_DIR/src/chinese"
+KIT_SRC="$BUILDER_APP/Contents/Resources/kit/src"
+if [ -f "$CHINESE_SRC/font.cpp" ] && [ -f "$CHINESE_SRC/hooks.manifest" ]; then
+	cp "$CHINESE_SRC/font.cpp" "$KIT_SRC/maciv_chinese.inc"
+	if ! grep -q 'maciv_chinese.inc' "$KIT_SRC/language.cpp"; then
+		printf '\n#include "maciv_chinese.inc"\n' >> "$KIT_SRC/language.cpp"
+	fi
+	if ! grep -q '^replace 00884110 ChineseMeasure$' "$MANIFEST"; then
+		cat "$CHINESE_SRC/hooks.manifest" >> "$MANIFEST"
+	fi
+fi
+
 # Step 4: Translating & compiling native game engine
 # ---------------------------------------------------------------------------
 step "Translating & compiling native game engine"
@@ -603,6 +622,7 @@ compile_engine() {
 }
 
 recover_built_engine() {
+	[ -z "${MACIV_LOCAL_ROOT:-}" ] || return 1
 	if [ -f "$BUILD_WORK/gtaiv" ]; then
 		local tmpl="$BUILDER_APP/Contents/Resources/kit/app/Liberty Pro Max.app"
 		local dest="$TMP/Liberty Pro Max.app"
@@ -686,6 +706,7 @@ fi
 
 BUILT_APP="$TMP/Liberty Pro Max.app"
 if [ ! -d "$BUILT_APP" ]; then
+	[ -z "${MACIV_LOCAL_ROOT:-}" ] || die "Missing local build output"
 	BUILT_APP="/Applications/Liberty Pro Max.app"
 fi
 [ -d "$BUILT_APP" ] || die "expected built app not found in $TMP or /Applications"
@@ -696,7 +717,10 @@ mkdir -p "$APP/Contents/Resources"
 
 # Inject our native launcher & metadata
 RAW_BASE="https://raw.githubusercontent.com/tanmayisdumb/macIV/main"
-if [ -f "$SCRIPT_DIR/bin/macIV" ]; then
+if [ -n "${MACIV_LOCAL_ROOT:-}" ]; then
+	/usr/bin/clang -O2 -arch arm64 -mmacosx-version-min=14.0 -DMACIV_PORTABLE \
+		-framework CoreFoundation -lz "$SCRIPT_DIR/src/macIV.c" -o "$APP/Contents/MacOS/macIV"
+elif [ -f "$SCRIPT_DIR/bin/macIV" ]; then
 	cp "$SCRIPT_DIR/bin/macIV" "$APP/Contents/MacOS/macIV"
 elif [ -f "$SCRIPT_DIR/src/macIV" ]; then
 	cp "$SCRIPT_DIR/src/macIV" "$APP/Contents/MacOS/macIV"
@@ -754,16 +778,18 @@ step "Baking game assets into app bundle"
 
 mkdir -p "$GDATA"
 bake_files() {
-	cp -R "$ASSET_SRC/." "$GDATA/"
+	local copy=(/bin/cp -R)
+	if [ -n "${MACIV_LOCAL_ROOT:-}" ]; then copy=(/bin/cp -cR); fi
+	"${copy[@]}" "$ASSET_SRC/." "$GDATA/"
 	# If Complete Edition DLC folders (TLAD, TBoGT, update) exist in parent directory or sibling depot, include them
 	for ep in TLAD TBoGT update; do
 		if [ ! -d "$GDATA/$ep" ]; then
 			if [ -d "$ASSET_SRC/../$ep" ]; then
-				cp -R "$ASSET_SRC/../$ep" "$GDATA/$ep"
+				"${copy[@]}" "$ASSET_SRC/../$ep" "$GDATA/$ep"
 			elif [ -d "$ASSET_SRC/../../depot_12212/$ep" ]; then
-				cp -R "$ASSET_SRC/../../depot_12212/$ep" "$GDATA/$ep"
+				"${copy[@]}" "$ASSET_SRC/../../depot_12212/$ep" "$GDATA/$ep"
 			elif [ -d "$ASSET_SRC/../depot_12212/$ep" ]; then
-				cp -R "$ASSET_SRC/../depot_12212/$ep" "$GDATA/$ep"
+				"${copy[@]}" "$ASSET_SRC/../depot_12212/$ep" "$GDATA/$ep"
 			fi
 		fi
 	done
@@ -810,6 +836,7 @@ EOF
 fi
 
 # Pre-configure GameFolder and performance defaults
+if [ -z "${MACIV_LOCAL_ROOT:-}" ]; then
 defaults write io.github.awis13.liberty-pro-max GameFolder "$GDATA" 2>/dev/null || true
 defaults write io.github.awis13.liberty-pro-max AntiAliasing -int 4 2>/dev/null || true
 defaults write io.github.awis13.liberty-pro-max VerticalSync -int 1 2>/dev/null || true
@@ -825,6 +852,7 @@ mkdir -p "$HOME/Library/Application Support/gtaiv"
 SAVE_DIR="$HOME/Library/Application Support/gtaiv/drive_c/Documents and Settings/Player/Local Settings/Application Data/Rockstar Games/GTA IV/savegames/user_ee000000deadc0de"
 if [ -d "$SAVE_DIR" ] && [ -f "$APP/Contents/Resources/convert_ce_save.py" ]; then
 	python3 "$APP/Contents/Resources/convert_ce_save.py" "$SAVE_DIR" || true
+fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -859,6 +887,13 @@ outro() {
 }
 
 mkdir -p "$DL"
+
+if [ -n "${MACIV_LOCAL_ROOT:-}" ]; then
+	/usr/bin/codesign --verify --deep --strict "$APP"
+	[ ! -e "$DL/$APP_NAME.app" ] || die "Staged app already exists"
+	mv "$APP" "$DL/$APP_NAME.app"
+	exit 0
+fi
 
 if [ "$WANT_DMG" = no ]; then
 	rm -rf "$DL/$APP_NAME.app"

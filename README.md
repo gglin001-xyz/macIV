@@ -14,6 +14,20 @@ This repository hosts the **launcher, installer, and build tools only** — ther
 
 ---
 
+## 简体中文一键启动
+
+在 Apple Silicon Mac 上（macOS 14 或更新版本，已安装 Xcode Command Line Tools），双击仓库根目录的 `run.command`，或在终端运行
+
+```sh
+./run.command
+```
+
+首次运行会从 `debug/Steam/steamapps/common/Grand Theft Auto IV` 或用户的 Steam 游戏库读取游戏，编译原生引擎，用固定版本的社区译文和系统黑体生成中文字幕、菜单和字体，然后启动游戏。已安装的 TLAD、TBoGT 会一起汉化。译文来自 [GTAIV-Complete-Edition-text](https://github.com/GTAIV-Complete-Edition-text)。
+
+自定义游戏路径可用 `./run.command "/路径/Grand Theft Auto IV"`。只准备游戏和汉化资源可运行 `./run.command --prepare-only`。
+
+应用、下载、构建产物都在 `debug/macIV/`，存档、模组、日志和缓存位于 `debug/macIV/state/`。再次执行会复用已有中文版，并继续最近的正式存档。下载先尝试直连，失败后使用 `socks5h://127.0.0.1:1080`。
+
 ## Quick Install
 
 **You need:** an Apple Silicon Mac (M1, M2, M3, M4 or newer) running macOS 14 (Sonoma) or later with the free Apple Command Line Tools (`xcode-select --install`), and your own copy of **Grand Theft Auto IV for PC (Steam Complete Edition or v1.0.8.0)** — the folder containing `GTAIV.exe`, `pc/`, and `common/`.

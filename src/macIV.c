@@ -190,13 +190,19 @@ static void repair_save_file(const char *path) {
 }
 
 static void repair_save_games(void) {
+#ifdef MACIV_PORTABLE
+    const char *home = getenv("XDG_DATA_HOME");
+    const char *suffix = "/gtaiv";
+#else
     const char *home = getenv("HOME");
+    const char *suffix = "/Library/Application Support/gtaiv";
+#endif
     if (!home) return;
 
     char saves_dir[PATH_MAX];
     snprintf(saves_dir, sizeof(saves_dir),
-             "%s/Library/Application Support/gtaiv/drive_c/Documents and Settings/Player/Local Settings/Application Data/Rockstar Games/GTA IV/savegames/user_ee000000deadc0de",
-             home);
+             "%s%s/drive_c/Documents and Settings/Player/Local Settings/Application Data/Rockstar Games/GTA IV/savegames/user_ee000000deadc0de",
+             home, suffix);
 
     DIR *d = opendir(saves_dir);
     if (!d) return;
@@ -247,11 +253,27 @@ int main(int argc, char *argv[]) {
     char gamedata_path[PATH_MAX];
     snprintf(gamedata_path, sizeof(gamedata_path), "%s/Resources/GameData", contents_dir);
 
-    // Ensure save & log directories exist
+#ifdef MACIV_PORTABLE
+    char relative[PATH_MAX], state[PATH_MAX], path[PATH_MAX];
+    if (snprintf(relative, sizeof(relative), "%s/../../../state", real_exec) >= sizeof(relative)
+        || !realpath(relative, state)) return 1;
+    setenv("CFFIXED_USER_HOME", state, 1);
+    const char *paths[][2] = {{"XDG_DATA_HOME","data"}, {"XDG_CONFIG_HOME","config"},
+        {"XDG_CACHE_HOME","cache"}, {"TMPDIR","tmp"}, {"GTAIV_LOG","logs/gtaiv.log"}};
+    for (size_t i = 0; i < sizeof(paths)/sizeof(paths[0]); i++) {
+        if (snprintf(path, sizeof(path), "%s/%s", state, paths[i][1]) >= sizeof(path)) return 1;
+        setenv(paths[i][0], path, 1);
+    }
+    setenv("GTAIV_LANG_ID", "0x0409", 1);
+    setenv("GTAIV_MODS", "1", 1);
+    setenv("GTAIV_SAVE_SYNC", "0", 1);
+    setenv("GTAIV_GFX", "metal", 1);
+    setenv("GTAIV_VSYNC", "1", 0);
+    setenv("GTAIV_SKIP_INTRO", "1", 0);
+    setenv("GTAIV_FAST_LOADING", "1", 0);
+    setenv("RECOMP_RENDER_SCALE", "0.67", 0);
+#else
     ensure_user_directories();
-
-    // Verify and auto-repair transferred/converted save games (fixes missing footers or CRC/size mismatches)
-    repair_save_games();
 
     // Configure default log location if not set
     const char *home = getenv("HOME");
@@ -260,6 +282,8 @@ int main(int argc, char *argv[]) {
         snprintf(default_log, sizeof(default_log), "%s/Library/Logs/gtaiv.log", home);
         setenv("GTAIV_LOG", default_log, 0);
     }
+#endif
+    repair_save_games();
 
     // Limit shared GPU vertex/index buffer heap to 256 MB (down from 512 MB).
     // This preserves an extra 256 MB of 32-bit guest address space for game streaming,
@@ -278,7 +302,9 @@ int main(int argc, char *argv[]) {
         if (has_episodes) {
             setenv("GTAIV_EPISODES", "1", 0);
         }
+#ifndef MACIV_PORTABLE
         set_default_preferences(gamedata_path, has_episodes);
+#endif
 
         // Ensure commandline.txt exists with default modern memory settings (-norestrictions, -nomemrestrict, -availablevidmem 2047)
         char cmdline_path[PATH_MAX];
@@ -311,39 +337,18 @@ int main(int argc, char *argv[]) {
     if (has_baked_data) {
         chdir(gamedata_path);
 
-        // Check if user passed arguments (excluding macOS Finder -psn parameter)
-        int has_user_args = 0;
-        for (int i = 1; i < argc; i++) {
-            if (strncmp(argv[i], "-psn", 4) != 0) {
-                has_user_args = 1;
-                break;
-            }
-        }
-
-        if (has_user_args) {
-            // Forward arguments, prepending --game-dir
-            char **new_argv = (char **)malloc((argc + 4) * sizeof(char *));
-            if (!new_argv) return 1;
-
-            int idx = 0;
-            new_argv[idx++] = engine_path;
-            new_argv[idx++] = "--game-dir";
-            new_argv[idx++] = gamedata_path;
-
-            for (int i = 1; i < argc; i++) {
-                if (strncmp(argv[i], "-psn", 4) != 0) {
-                    new_argv[idx++] = argv[i];
-                }
-            }
-            new_argv[idx] = NULL;
-
-            execv(engine_path, new_argv);
-            free(new_argv);
-        } else {
-            char *new_argv[] = { engine_path, "--game-dir", gamedata_path, NULL };
-            execv(engine_path, new_argv);
-        }
-
+        char *args[argc + 4];
+        int n = 0;
+        args[n++] = engine_path;
+#ifdef MACIV_PORTABLE
+        args[n++] = "--no-launcher";
+#endif
+        args[n++] = "--game-dir";
+        args[n++] = gamedata_path;
+        for (int i = 1; i < argc; i++)
+            if (strncmp(argv[i], "-psn", 4) != 0) args[n++] = argv[i];
+        args[n] = NULL;
+        execv(engine_path, args);
         perror("macIV: Failed to execute gtaiv engine");
         return 1;
     }
